@@ -45,6 +45,18 @@ class AdjuntosMixin:
         self.texto.insert("insert", f"{antes}{signo}[{destino.stem}](<{rel}>)\n")
         self.texto.see("insert")
 
+    RE_ENLACE = re.compile(r"(!?\[[^\]]*\]\()<?([^)>]+)>?(\))")
+
+    def _reescribir_enlaces(self, texto, carpeta_origen, carpeta_destino):
+        """Al mover una nota a otra carpeta, recalcula los enlaces relativos a sus adjuntos."""
+        def cambiar(m):
+            objetivo = (carpeta_origen / m.group(2)).resolve()
+            if not objetivo.is_file():
+                return m.group(0)
+            rel = os.path.relpath(objetivo, carpeta_destino).replace("\\", "/")
+            return f"{m.group(1)}<{rel}>{m.group(3)}"
+        return self.RE_ENLACE.sub(cambiar, texto)
+
     def pegar(self, _e=None):
         """Ctrl+V: si hay una imagen o archivos copiados, se guardan como adjuntos; si no, pega texto."""
         if self.actual is None or str(self.texto.cget("state")) == "disabled":

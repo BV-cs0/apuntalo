@@ -39,6 +39,8 @@ class App(VentanaMixin, EscrituraMixin, AdjuntosMixin, AutomaticoMixin, IAMixin,
             pass
         self.actual = None          # Path de la nota abierta
         self.creado = ""
+        self._arrastre_origen = None   # iid del árbol que se está arrastrando ("nota:..." o "dir:...")
+        self._arrastre_activo = False
         self.cambiada = False
         self.crono_inicio = None
         self.cfg = datos.cargar_config()
@@ -177,6 +179,10 @@ class App(VentanaMixin, EscrituraMixin, AdjuntosMixin, AutomaticoMixin, IAMixin,
         self.arbol = ttk.Treeview(izq, show="tree", selectmode="browse")
         self.arbol.pack(fill="both", expand=True, pady=(6, 0))
         self.arbol.bind("<<TreeviewSelect>>", self.al_seleccionar)
+        self.arbol.bind("<ButtonPress-1>", self._arbol_pulsar, add="+")
+        self.arbol.bind("<B1-Motion>", self._arbol_arrastrar)
+        self.arbol.bind("<ButtonRelease-1>", self._arbol_soltar)
+        self.arbol.bind("<Button-3>", self._menu_arbol)
         panel.add(izq, weight=1)
 
         der = ttk.Frame(panel, padding=4)
@@ -318,6 +324,95 @@ class App(VentanaMixin, EscrituraMixin, AdjuntosMixin, AutomaticoMixin, IAMixin,
         self.guardar(silencioso=True)
         self.cargar(ruta)
 
+    # ---------- arrastrar y soltar en el árbol ----------
+    def _arbol_pulsar(self, e):
+        iid = self.arbol.identify_row(e.y)
+        self._arrastre_origen = iid if iid.startswith(("nota:", "dir:")) else None
+        self._arrastre_activo = False
+
+    def _arbol_arrastrar(self, e):
+        if not self._arrastre_origen:
+            return
+        self._arrastre_activo = True
+        destino = self.arbol.identify_row(e.y)
+        puede = bool(destino) and destino != self._arrastre_origen
+        self.arbol.configure(cursor="hand2" if puede else "")
+
+    def _arbol_soltar(self, e):
+        self.arbol.configure(cursor="")
+        origen, activo = self._arrastre_origen, self._arrastre_activo
+        self._arrastre_origen, self._arrastre_activo = None, False
+        if not origen or not activo:
+            return
+        destino = self.arbol.identify_row(e.y)
+        if destino == origen:
+            return
+        carpeta_destino = ""
+        if destino.startswith("dir:"):
+            carpeta_destino = destino[4:]
+        elif destino.startswith("nota:"):
+            rel = Path(destino[5:]).parent.relative_to(datos.NOTAS)
+            carpeta_destino = "" if str(rel) == "." else str(rel)
+        self._mover_a_carpeta(origen, carpeta_destino)
+
+    def _mover_a_carpeta(self, iid, carpeta_destino):
+        destino_dir = datos.NOTAS / carpeta_destino
+        if iid.startswith("nota:"):
+            ruta = Path(iid[5:])
+            if ruta.parent == destino_dir:
+                return
+            meta, cuerpo = datos.leer_nota(ruta)
+            cuerpo = self._reescribir_enlaces(cuerpo, ruta.parent, destino_dir)
+            nueva_ruta = self._ruta_libre(destino_dir, meta["titulo"])
+            datos.escribir_nota(nueva_ruta, meta["titulo"], meta["etiquetas"], meta.get("creado", ""), cuerpo)
+            ruta.unlink()
+            if self.actual == ruta:
+                self.cargar(nueva_ruta)
+            elif self.nota_auto == ruta:
+                self.nota_auto = nueva_ruta
+            self.refrescar()
+        elif iid.startswith("dir:"):
+            origen_path = datos.NOTAS / iid[4:]
+            destino_final = destino_dir / origen_path.name
+            if destino_final == origen_path or origen_path in destino_final.parents:
+                messagebox.showwarning("Mover carpeta", "No puedes mover una carpeta dentro de sí misma.")
+                return
+            if destino_final.exists():
+                messagebox.showwarning("Mover carpeta", f"Ya existe una carpeta «{origen_path.name}» ahí.")
+                return
+            actual_rel = None
+            if self.actual and origen_path in self.actual.parents:
+                actual_rel = self.actual.relative_to(origen_path)
+            nota_auto_rel = None
+            if self.nota_auto and origen_path in self.nota_auto.parents:
+                nota_auto_rel = self.nota_auto.relative_to(origen_path)
+            shutil.move(str(origen_path), str(destino_final))
+            if nota_auto_rel is not None:
+                self.nota_auto = destino_final / nota_auto_rel
+            if actual_rel is not None:
+                self.cargar(destino_final / actual_rel)   # refresca el campo "Carpeta" y la ruta mostrada
+            self.refrescar()
+
+    # ---------- menú contextual del árbol ----------
+    def _menu_arbol(self, e):
+        iid = self.arbol.identify_row(e.y)
+        if iid:
+            self.arbol.selection_set(iid)
+        m = tk.Menu(self, tearoff=False)
+        if iid.startswith("nota:"):
+            ruta = Path(iid[5:])
+            m.add_command(label="🗑 Eliminar nota", command=lambda: self._eliminar_nota(ruta))
+        elif iid.startswith("dir:"):
+            carpeta = iid[4:]
+            m.add_command(label="📝 Nueva nota aquí", command=self.nueva)
+            m.add_command(label="📁 Nueva subcarpeta aquí", command=lambda: self.nueva_carpeta(carpeta))
+            m.add_separator()
+            m.add_command(label="🗑 Eliminar carpeta", command=lambda: self._eliminar_carpeta(carpeta))
+        else:
+            m.add_command(label="📁 Nueva carpeta", command=self.nueva_carpeta)
+        m.tk_popup(e.x_root, e.y_root)
+        return "break"
+
     def cargar(self, ruta):
         meta, cuerpo = datos.leer_nota(ruta)
         self._cargando = True
@@ -378,44 +473,88 @@ class App(VentanaMixin, EscrituraMixin, AdjuntosMixin, AutomaticoMixin, IAMixin,
             carpeta = ""
         etiquetas = [e.strip() for e in self.etiquetas.get().split(",") if e.strip()]
         destino_dir = datos.NOTAS / carpeta
+        cambia_carpeta = destino_dir != self.actual.parent
         nueva_ruta = self.actual
-        if destino_dir != self.actual.parent or datos.slug(titulo) != self.actual.stem.split(" (")[0]:
+        if cambia_carpeta or datos.slug(titulo) != self.actual.stem.split(" (")[0]:
             nueva_ruta = self._ruta_libre(destino_dir, titulo, excepto=self.actual)
-        datos.escribir_nota(nueva_ruta, titulo, etiquetas, self.creado, self.texto.get("1.0", "end-1c"))
+        cuerpo = self.texto.get("1.0", "end-1c")
+        if cambia_carpeta:
+            cuerpo = self._reescribir_enlaces(cuerpo, self.actual.parent, destino_dir)
+        datos.escribir_nota(nueva_ruta, titulo, etiquetas, self.creado, cuerpo)
         if nueva_ruta != self.actual and self.actual.exists():
             self.actual.unlink()
         if self.nota_auto == self.actual:
             self.nota_auto = nueva_ruta
-        self.actual = nueva_ruta
-        self.cambiada = False
-        self.estado.configure(text=f"Guardado {datetime.now():%H:%M:%S}  ·  {nueva_ruta.relative_to(datos.BASE)}")
+        if cambia_carpeta:
+            self.cargar(nueva_ruta)   # recarga para mostrar las imágenes con sus enlaces ya recalculados
+        else:
+            self.actual = nueva_ruta
+            self.cambiada = False
+            self.estado.configure(text=f"Guardado {datetime.now():%H:%M:%S}  ·  {nueva_ruta.relative_to(datos.BASE)}")
         self.refrescar()
 
     def borrar(self):
         if self.actual is None:
             return
-        if not messagebox.askyesno("Borrar", f"¿Borrar «{self.titulo.get()}»?\nSe mueve a la carpeta _papelera."):
+        self._eliminar_nota(self.actual)
+
+    def _eliminar_nota(self, ruta):
+        """Mueve la nota `ruta` a _papelera, tanto si es la abierta en el editor como si no."""
+        try:
+            titulo = datos.leer_nota(ruta)[0]["titulo"]
+        except Exception:
+            titulo = ruta.stem
+        if not messagebox.askyesno("Eliminar nota", f"¿Eliminar «{titulo}»?\nSe mueve a la carpeta _papelera."):
             return
         papelera = datos.BASE / "_papelera"
         papelera.mkdir(exist_ok=True)
-        shutil.move(str(self.actual), str(papelera / f"{datetime.now():%Y%m%d-%H%M%S} {self.actual.name}"))
-        self.actual = None
-        self.cambiada = False
-        self._cargando = True
-        self.titulo.set(""); self.carpeta.set(""); self.etiquetas.set("")
-        self._cargando = False
-        self.texto.delete("1.0", "end")
-        self._habilitar_editor(False)
+        shutil.move(str(ruta), str(papelera / f"{datetime.now():%Y%m%d-%H%M%S} {ruta.name}"))
+        if self.actual == ruta:
+            self.actual = None
+            self.cambiada = False
+            self._cargando = True
+            self.titulo.set(""); self.carpeta.set(""); self.etiquetas.set("")
+            self._cargando = False
+            self.texto.delete("1.0", "end")
+            self._habilitar_editor(False)
+        if self.nota_auto == ruta:
+            self.nota_auto = None
         self.estado.configure(text="Nota movida a _papelera")
         self.refrescar()
 
-    def nueva_carpeta(self):
+    def _eliminar_carpeta(self, carpeta):
+        """Mueve toda la carpeta `carpeta` (con sus notas y subcarpetas) a _papelera."""
+        origen = datos.NOTAS / carpeta
+        n = sum(1 for _ in origen.rglob("*.md"))
+        aviso = f"¿Eliminar la carpeta «{origen.name}»"
+        aviso += f" y sus {n} notas?" if n else "? (está vacía)"
+        aviso += "\nSe mueve a la carpeta _papelera."
+        if not messagebox.askyesno("Eliminar carpeta", aviso):
+            return
+        if self.actual and origen in (self.actual, *self.actual.parents):
+            self.actual = None
+            self.cambiada = False
+            self._cargando = True
+            self.titulo.set(""); self.carpeta.set(""); self.etiquetas.set("")
+            self._cargando = False
+            self.texto.delete("1.0", "end")
+            self._habilitar_editor(False)
+        if self.nota_auto and origen in (self.nota_auto, *self.nota_auto.parents):
+            self.nota_auto = None
+        papelera = datos.BASE / "_papelera"
+        papelera.mkdir(exist_ok=True)
+        shutil.move(str(origen), str(papelera / f"{datetime.now():%Y%m%d-%H%M%S} {origen.name}"))
+        self.estado.configure(text="Carpeta movida a _papelera")
+        self.refrescar()
+
+    def nueva_carpeta(self, base=""):
         nombre = simpledialog.askstring("Nueva carpeta", "Nombre (puedes usar Asignatura/Tema):", parent=self)
         if not nombre:
             return
         partes = [datos.slug(p) for p in re.split(r"[/\\]", nombre) if p.strip() and p.strip() != ".."]
         if partes:
-            (datos.NOTAS.joinpath(*partes)).mkdir(parents=True, exist_ok=True)
+            base_partes = [p for p in re.split(r"[/\\]", base) if p]
+            (datos.NOTAS.joinpath(*base_partes, *partes)).mkdir(parents=True, exist_ok=True)
             self.refrescar()
 
     def marca_tiempo(self):

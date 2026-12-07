@@ -1,4 +1,5 @@
 """Pruebas de Apúntalo. Ejecutar desde la carpeta del proyecto:  py -3 -m unittest -v"""
+import re
 import sys
 import tempfile
 import unittest
@@ -514,6 +515,124 @@ class TestVentana(TemporalMixin, unittest.TestCase):
         # Con texto en el portapapeles, Ctrl+V pega texto normal
         with mock.patch.object(portapapeles, "hay_texto", return_value=True):
             self.assertIsNone(self.app.pegar())
+
+    def test_mover_nota_a_carpeta_recalcula_enlaces_de_adjuntos(self):
+        """Al cambiar la carpeta de una nota, sus imágenes pegadas deben seguir viéndose."""
+        from unittest import mock
+        from apuntalo import portapapeles
+        with mock.patch.object(ap.simpledialog, "askstring", return_value="Nota con foto"):
+            self.app.nueva()
+        png = portapapeles.dib_a_png(dib_de_prueba(10, 10))
+        with mock.patch.object(portapapeles, "hay_texto", return_value=False), \
+                mock.patch.object(portapapeles, "imagen_png", return_value=png):
+            self.app.pegar()
+        self.app.guardar()
+        original = (datos.NOTAS / "Nota con foto.md").read_text(encoding="utf-8")
+        self.assertIn("](<_adjuntos/imagen ", original)
+
+        self.app.carpeta.set("Tema 1")
+        self.app.guardar()
+
+        movida = datos.NOTAS / "Tema 1" / "Nota con foto.md"
+        self.assertTrue(movida.is_file())
+        self.assertFalse((datos.NOTAS / "Nota con foto.md").exists())
+        contenido = movida.read_text(encoding="utf-8")
+        self.assertIn("](<../_adjuntos/imagen ", contenido)
+        # El enlace recalculado debe apuntar a un archivo que de verdad existe
+        m = re.search(r"<(\.\./_adjuntos/[^>]+)>", contenido)
+        self.assertTrue((movida.parent / m.group(1)).resolve().is_file())
+        # Tras recargar, la imagen vuelve a verse en el editor (no como texto suelto)
+        self.assertEqual(len(self.app.texto.dump("1.0", "end", image=True)), 1)
+
+    def test_nueva_carpeta_con_base_crea_subcarpeta(self):
+        from unittest import mock
+        with mock.patch.object(ap.simpledialog, "askstring", return_value="Tema 1"):
+            self.app.nueva_carpeta()
+        with mock.patch.object(ap.simpledialog, "askstring", return_value="Subtema"):
+            self.app.nueva_carpeta("Tema 1")
+        self.assertTrue((datos.NOTAS / "Tema 1" / "Subtema").is_dir())
+        self.app.refrescar()
+        rel = str(Path("Tema 1") / "Subtema")   # separador del sistema, como lo guarda el árbol
+        self.assertTrue(self.app.arbol.exists("dir:" + rel))
+
+    def test_arrastrar_nota_a_carpeta_la_mueve(self):
+        from unittest import mock
+        with mock.patch.object(ap.simpledialog, "askstring", return_value="Tema 1"):
+            self.app.nueva_carpeta()
+        with mock.patch.object(ap.simpledialog, "askstring", return_value="Apunte"):
+            self.app.nueva()
+        self.app.texto.insert("end", "contenido")
+        self.app.guardar()
+        self.app._mover_a_carpeta("nota:" + str(datos.NOTAS / "Apunte.md"), "Tema 1")
+        self.assertTrue((datos.NOTAS / "Tema 1" / "Apunte.md").is_file())
+        self.assertFalse((datos.NOTAS / "Apunte.md").exists())
+        self.assertEqual(self.app.actual, datos.NOTAS / "Tema 1" / "Apunte.md")
+
+    def test_arrastrar_carpeta_a_carpeta_la_mueve_con_su_contenido(self):
+        from unittest import mock
+        for nombre in ("Origen", "Destino"):
+            with mock.patch.object(ap.simpledialog, "askstring", return_value=nombre):
+                self.app.nueva_carpeta()
+        with mock.patch.object(ap.simpledialog, "askstring", return_value="Apunte"):
+            self.app.nueva_carpeta("Origen")
+        self.app._mover_a_carpeta("dir:Origen", "Destino")
+        self.assertTrue((datos.NOTAS / "Destino" / "Origen" / "Apunte").is_dir())
+        self.assertFalse((datos.NOTAS / "Origen").exists())
+
+    def test_arrastrar_carpeta_dentro_de_si_misma_no_hace_nada(self):
+        from unittest import mock
+        with mock.patch.object(ap.simpledialog, "askstring", return_value="Tema 1"):
+            self.app.nueva_carpeta()
+        with mock.patch.object(ap.simpledialog, "askstring", return_value="Sub"):
+            self.app.nueva_carpeta("Tema 1")
+        with mock.patch.object(ap.messagebox, "showwarning") as aviso:
+            self.app._mover_a_carpeta("dir:Tema 1", "Tema 1/Sub")
+        aviso.assert_called_once()
+        self.assertTrue((datos.NOTAS / "Tema 1" / "Sub").is_dir())
+
+    def test_eliminar_nota_la_mueve_a_la_papelera(self):
+        from unittest import mock
+        with mock.patch.object(ap.simpledialog, "askstring", return_value="Para borrar"):
+            self.app.nueva()
+        ruta = self.app.actual
+        with mock.patch.object(ap.messagebox, "askyesno", return_value=True):
+            self.app.borrar()
+        self.assertFalse(ruta.exists())
+        self.assertEqual(len(list((datos.BASE / "_papelera").glob("* Para borrar.md"))), 1)
+        self.assertIsNone(self.app.actual)
+
+    def test_eliminar_nota_que_no_es_la_abierta_no_toca_el_editor(self):
+        from unittest import mock
+        with mock.patch.object(ap.simpledialog, "askstring", return_value="Nota A"):
+            self.app.nueva()
+        with mock.patch.object(ap.simpledialog, "askstring", return_value="Nota B"):
+            self.app.nueva()
+        ruta_a = datos.NOTAS / "Nota A.md"
+        with mock.patch.object(ap.messagebox, "askyesno", return_value=True):
+            self.app._eliminar_nota(ruta_a)
+        self.assertFalse(ruta_a.exists())
+        self.assertEqual(self.app.actual, datos.NOTAS / "Nota B.md")
+
+    def test_eliminar_carpeta_mueve_todo_a_la_papelera_y_limpia_el_editor_si_estaba_abierta(self):
+        from unittest import mock
+        with mock.patch.object(ap.simpledialog, "askstring", return_value="Tema 1"):
+            self.app.nueva_carpeta()
+        self.app.arbol.selection_set("dir:Tema 1")
+        with mock.patch.object(ap.simpledialog, "askstring", return_value="Dentro"):
+            self.app.nueva()
+        with mock.patch.object(ap.messagebox, "askyesno", return_value=True):
+            self.app._eliminar_carpeta("Tema 1")
+        self.assertFalse((datos.NOTAS / "Tema 1").exists())
+        self.assertEqual(len(list((datos.BASE / "_papelera").glob("* Tema 1"))), 1)
+        self.assertIsNone(self.app.actual)
+
+    def test_cancelar_el_aviso_no_elimina_nada(self):
+        from unittest import mock
+        with mock.patch.object(ap.simpledialog, "askstring", return_value="Se queda"):
+            self.app.nueva()
+        with mock.patch.object(ap.messagebox, "askyesno", return_value=False):
+            self.app.borrar()
+        self.assertTrue((datos.NOTAS / "Se queda.md").is_file())
 
     def test_ventana_exportar_e_importar(self):
         from unittest import mock
