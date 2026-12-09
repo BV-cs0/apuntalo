@@ -54,9 +54,11 @@ class AdjuntosMixin:
         """Al mover una nota a otra carpeta, recalcula los enlaces relativos a sus adjuntos."""
         def cambiar(m):
             objetivo = (carpeta_origen / m.group(2)).resolve()
+            # Las dos rutas resueltas: si no, un nombre corto de Windows (RUNNER~1) o un enlace simbólico
+            # dejarían el enlace relativo saliendo de la carpeta de apuntes.
             if not objetivo.is_file():
                 return m.group(0)
-            rel = os.path.relpath(objetivo, carpeta_destino).replace("\\", "/")
+            rel = os.path.relpath(objetivo, Path(carpeta_destino).resolve()).replace("\\", "/")
             return f"{m.group(1)}<{rel}>{m.group(3)}"
         return self.RE_ENLACE.sub(cambiar, texto)
 

@@ -11,6 +11,7 @@ permissions:
 jobs:
   pruebas:
     runs-on: ${{ matrix.sistema }}
+    timeout-minutes: 15   # si una prueba se cuelga, que no ocupe el runner horas
     strategy:
       fail-fast: false
       matrix:

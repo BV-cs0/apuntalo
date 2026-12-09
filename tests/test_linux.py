@@ -136,7 +136,7 @@ class TestPantalla(unittest.TestCase):
         pantallas = [Image.new("RGB", (320, 180), c) for c in ("white", "white", "white", "navy", "navy")]
         eventos = []
 
-        class Fin(Exception):
+        class Fin(BaseException):   # no Exception: el bucle atrapa esas y seguiría
             pass
 
         def grab(bbox=None):
@@ -474,6 +474,20 @@ class TestRevision(unittest.TestCase):
                 mock.patch.object(cl.shutil, "which", return_value="/usr/bin/parec"):
             faltan = cl.lo_que_falta(True, False, None)
         self.assertTrue(any(f.startswith(f"Vosk para transcribir: {cl.sys.executable} -m pip") for f in faltan))
+
+    @unittest.skipIf(sys.platform == "win32", "crear enlaces simbólicos en Windows pide permisos")
+    def test_mover_nota_con_la_carpeta_por_un_enlace_simbolico(self):
+        """El enlace al adjunto se calcula igual aunque la carpeta de apuntes se abra por otro camino."""
+        from apuntalo.adjuntos import AdjuntosMixin
+        real = Path(tempfile.mkdtemp())
+        (real / "_adjuntos").mkdir()
+        (real / "_adjuntos" / "foto.png").write_bytes(b"x")
+        (real / "Tema 1").mkdir()
+        atajo = Path(tempfile.mkdtemp()) / "apuntes"
+        atajo.symlink_to(real, target_is_directory=True)
+        yo = SimpleNamespace(RE_ENLACE=AdjuntosMixin.RE_ENLACE)
+        texto = AdjuntosMixin._reescribir_enlaces(yo, "![foto](<_adjuntos/foto.png>)", atajo, atajo / "Tema 1")
+        self.assertEqual(texto, "![foto](<../_adjuntos/foto.png>)")
 
 
 if __name__ == "__main__":
