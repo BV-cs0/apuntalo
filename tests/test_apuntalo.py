@@ -880,9 +880,23 @@ class TestVentana(TemporalMixin, unittest.TestCase):
 
     def test_opaca_con_el_raton_encima(self):
         from unittest import mock
-        alpha = lambda: round(float(self.app.attributes("-alpha")), 2)  # noqa: E731
+        # Se mira la opacidad que pide la app, no la que devuelve la ventana: en X11 sin compositor
+        # (el Xvfb de GitHub Actions) la ventana siempre dice 1.0.
+        pedida = {"-alpha": 1.0}
+        original = self.app.attributes
+
+        def attributes(*args):
+            if args and args[0] == "-alpha":
+                if len(args) == 2:
+                    pedida["-alpha"] = args[1]
+                    return ""
+                return pedida["-alpha"]
+            return original(*args)
+
+        alpha = lambda: round(float(pedida["-alpha"]), 2)  # noqa: E731
         dentro = {"si": True}
-        with mock.patch.object(self.app, "winfo_viewable", return_value=True), \
+        with mock.patch.object(self.app, "attributes", attributes), \
+                mock.patch.object(self.app, "winfo_viewable", return_value=True), \
                 mock.patch.object(self.app, "_raton_dentro", side_effect=lambda: dentro["si"]):
             self.app.opacidad.set(0.4)
             self.app.aplicar_opacidad()          # moviendo la barra: se ve la opacidad elegida
