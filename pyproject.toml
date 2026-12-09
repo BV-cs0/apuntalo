@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "apuntalo"
 dynamic = ["version"]
-description = "Apuntes de clase para Windows: transcripción automática, OCR de diapositivas, resumen con IA y exportación a PDF y Word."
+description = "Apuntes de clase para Windows y Linux: transcripción automática, OCR de diapositivas, resumen con IA y exportación a PDF y Word."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
@@ -16,11 +16,13 @@ keywords = ["apuntes", "notas", "estudiantes", "clases", "transcripción", "ocr"
 classifiers = [
     "Development Status :: 5 - Production/Stable",
     "Environment :: Win32 (MS Windows)",
+    "Environment :: X11 Applications",
     "Intended Audience :: Education",
     "Intended Audience :: End Users/Desktop",
     "Natural Language :: Spanish",
     "Operating System :: Microsoft :: Windows :: Windows 10",
     "Operating System :: Microsoft :: Windows :: Windows 11",
+    "Operating System :: POSIX :: Linux",
     "Programming Language :: Python :: 3",
     "Topic :: Education",
     "Topic :: Office/Business",
@@ -30,6 +32,7 @@ classifiers = [
 claude = ["anthropic"]
 ortografia = ["pyspellchecker"]   # inglés si Windows no trae ese diccionario
 orthografia = ["pyspellchecker"]   # inglés si Windows no trae ese diccionario
+linux = ["vosk", "Pillow", "pyspellchecker"]   # apuntes automáticos y corrector en Linux
 
 [project.gui-scripts]
 apuntalo = "apuntalo.app:main"

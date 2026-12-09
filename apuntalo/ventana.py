@@ -185,10 +185,23 @@ class VentanaMixin:
             return False
         return ancho >= 600 and alto >= 400
 
+    def _maximizada(self):
+        """En X11 (Linux) Tk no tiene el estado «zoomed»: allí se usa el atributo -zoomed."""
+        if self.tk.call("tk", "windowingsystem") == "x11":
+            return bool(self.attributes("-zoomed"))
+        return self.state() == "zoomed"
+
+    def _maximizar(self, si=True):
+        if self.tk.call("tk", "windowingsystem") == "x11":
+            self.attributes("-zoomed", si)
+            self.update_idletasks()   # que el gestor de ventanas lo aplique antes de cambiar el tamaño
+        else:
+            self.state("zoomed" if si else "normal")
+
     def alternar_compacto(self):
         if not self.compacto:
-            if self.state() == "zoomed":
-                self.state("normal")          # una ventana maximizada no se deja encoger
+            if self._maximizada():
+                self._maximizar(False)          # una ventana maximizada no se deja encoger
             elif self._geo_normal_valida(self.geometry()):
                 self.geo_normal = self.geometry()
             self.barra.pack_forget()
@@ -201,8 +214,8 @@ class VentanaMixin:
             if not self.encima.get():
                 self.alternar_encima()
         else:
-            if self.state() == "zoomed":
-                self.state("normal")
+            if self._maximizada():
+                self._maximizar(False)
             elif self._geo_compacta_valida(self.geometry()):
                 self.geo_compacta = self.geometry()
             self.mini.pack_forget()
@@ -210,7 +223,7 @@ class VentanaMixin:
             self.panel.insert(0, self.izq, weight=1)
             self.fila_meta.pack(fill="x", before=self.marco)
             self.geometry(self.geo_normal)
-            self.state("zoomed")              # al salir del modo compacto, pantalla completa
+            self._maximizar()                 # al salir del modo compacto, pantalla completa
         self.compacto = not self.compacto
 
     def mostrar_ocultar(self):

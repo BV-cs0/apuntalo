@@ -190,7 +190,7 @@ class App(VentanaMixin, EscrituraMixin, AdjuntosMixin, AutomaticoMixin, IAMixin,
         fila.pack(fill="x")
         ttk.Label(fila, text="Título:").grid(row=0, column=0, sticky="w")
         self.titulo = tk.StringVar()
-        ttk.Entry(fila, textvariable=self.titulo, font=("Segoe UI", 12, "bold")).grid(row=0, column=1, sticky="ew")
+        ttk.Entry(fila, textvariable=self.titulo, font=(LETRA, 12, "bold")).grid(row=0, column=1, sticky="ew")
         ttk.Label(fila, text="Carpeta:").grid(row=1, column=0, sticky="w")
         self.carpeta = tk.StringVar()
         self.combo_carpeta = ttk.Combobox(fila, textvariable=self.carpeta)
@@ -260,6 +260,8 @@ class App(VentanaMixin, EscrituraMixin, AdjuntosMixin, AutomaticoMixin, IAMixin,
             self.bind_all(tecla, lambda e: self.cambiar_letra(-1))
         self.bind_all("<Control-0>", lambda e: self.cambiar_letra(0))
         self.texto.bind("<Control-MouseWheel>", lambda e: (self.cambiar_letra(1 if e.delta > 0 else -1), "break")[1])
+        self.texto.bind("<Control-Button-4>", lambda e: (self.cambiar_letra(1), "break")[1])    # X11 (Linux)
+        self.texto.bind("<Control-Button-5>", lambda e: (self.cambiar_letra(-1), "break")[1])
         self.bind_all("<Control-e>", lambda e: self.menu_exportar())
         self.bind_all("<F7>", lambda e: self.dialogo_ortografia())
         self.bind_all("<Control-i>", lambda e: self.importar() or "break")
@@ -591,9 +593,9 @@ class App(VentanaMixin, EscrituraMixin, AdjuntosMixin, AutomaticoMixin, IAMixin,
         self.parar_auto()
         self.guardar(silencioso=True)
         if self.compacto:
-            if self.state() == "normal" and self._geo_compacta_valida(self.geometry()):
+            if self.state() == "normal" and not self._maximizada() and self._geo_compacta_valida(self.geometry()):
                 self.geo_compacta = self.geometry()
-        elif self.state() == "normal" and self._geo_normal_valida(self.geometry()):
+        elif self.state() == "normal" and not self._maximizada() and self._geo_normal_valida(self.geometry()):
             self.geo_normal = self.geometry()
         self.cfg.update({"encima": self.encima.get(), "opacidad": round(float(self.opacidad.get()), 2),
                          "compacto": self.compacto, "geo_normal": self.geo_normal,

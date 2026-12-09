@@ -1,12 +1,20 @@
-"""Leer imágenes y archivos del portapapeles de Windows sin librerías externas.
+"""Leer imágenes y archivos del portapapeles sin librerías de Python externas.
 
 - imagen_png(): la imagen copiada (Win+Shift+S, «Copiar imagen» del navegador...) como PNG.
-- archivos(): rutas de archivos copiados en el Explorador.
+- archivos(): rutas de archivos copiados en el Explorador o en el gestor de archivos.
+
+En Windows usa la API del sistema; en Linux, `wl-paste` (Wayland) o `xclip` (X11) si están instalados.
 """
 import ctypes
+import os
+import shutil
 import struct
+import subprocess
 import sys
+import threading
+import time
 import zlib
+from urllib.parse import unquote, urlparse
 
 CF_DIB, CF_HDROP, CF_DIBV5 = 8, 15, 17
 
@@ -53,15 +61,95 @@ def _leer(formato):
         u.CloseClipboard()
 
 
+# ---------- Linux: wl-paste o xclip ----------
+TIPOS_TEXTO = {"text/plain", "text/plain;charset=utf-8", "UTF8_STRING", "STRING", "TEXT"}
+TIPOS_ARCHIVOS = {"text/uri-list", "x-special/gnome-copied-files"}
+LIMITE_PORTAPAPELES = 1   # segundos: si el programa que copió no responde, no se bloquea la app
+MAX_BYTES = 50 * 1024 * 1024   # lo copiado más grande que se acepta (una imagen enorme no llena la memoria)
+
+
+def _orden_linux(tipo=None):
+    """La orden para listar los tipos copiados (tipo=None) o leer uno; None si no hay herramienta."""
+    if sys.platform == "win32":
+        return None
+    if os.environ.get("WAYLAND_DISPLAY") and shutil.which("wl-paste"):
+        return ["wl-paste", "--list-types"] if tipo is None else ["wl-paste", "--no-newline", "--type", tipo]
+    if shutil.which("xclip"):
+        return ["xclip", "-selection", "clipboard", "-o", "-t", "TARGETS" if tipo is None else tipo]
+    return None
+
+
+def _leer_linux(tipo=None):
+    """Bytes de un tipo del portapapeles de Linux (o la lista de tipos si tipo=None); None si falla."""
+    orden = _orden_linux(tipo)
+    if not orden:
+        return None
+    try:
+        proc = subprocess.Popen(orden, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
+    except OSError:
+        return None
+    reloj = threading.Timer(LIMITE_PORTAPAPELES, proc.kill)   # si no responde, se corta
+    reloj.start()
+    try:
+        salida = proc.stdout.read(MAX_BYTES + 1)
+        if len(salida) > MAX_BYTES:
+            proc.kill()
+            return None
+        return salida if proc.wait() == 0 else None
+    except OSError:
+        return None
+    finally:
+        reloj.cancel()
+        proc.stdout.close()
+
+
+_tipos_recientes = (float("-inf"), frozenset())
+VIGENCIA_TIPOS = 0.5   # segundos: un Ctrl+V pregunta los tipos una sola vez
+
+
+def _tipos_linux():
+    global _tipos_recientes
+    cuando, tipos = _tipos_recientes
+    if time.monotonic() - cuando < VIGENCIA_TIPOS:
+        return tipos
+    salida = _leer_linux()
+    tipos = frozenset(salida.decode("utf-8", "replace").split()) if salida else frozenset()
+    _tipos_recientes = (time.monotonic(), tipos)
+    return tipos
+
+
+def hay_texto_en(tipos):
+    """Con estos tipos copiados, ¿Ctrl+V debe pegar texto normal? Los gestores de archivos también
+    copian las rutas como texto: si hay archivos, ganan los archivos."""
+    return bool(tipos & TIPOS_TEXTO) and not tipos & TIPOS_ARCHIVOS
+
+
+def rutas_de_uri_list(texto):
+    """Rutas locales de una lista text/uri-list (una URI por línea; se ignoran las que no son file://)."""
+    rutas = []
+    for linea in texto.splitlines():
+        u = urlparse(linea.strip())
+        if u.scheme == "file" and u.path and u.netloc in ("", "localhost"):
+            rutas.append(unquote(u.path))
+    return rutas
+
+
 def hay_texto():
     """True si lo copiado es texto (entonces Ctrl+V pega texto normal, aunque haya también una imagen,
     como pasa al copiar celdas de Excel o párrafos de Word)."""
+    if sys.platform != "win32":
+        return hay_texto_en(_tipos_linux())
     api = _win()
     return bool(api and api[0].IsClipboardFormatAvailable(13))  # CF_UNICODETEXT
 
 
 def archivos():
-    """Rutas de los archivos copiados en el Explorador (Ctrl+C sobre archivos)."""
+    """Rutas de los archivos copiados en el Explorador o el gestor de archivos (Ctrl+C sobre archivos)."""
+    if sys.platform != "win32":
+        if "text/uri-list" not in _tipos_linux():
+            return []
+        lista = _leer_linux("text/uri-list")
+        return rutas_de_uri_list(lista.decode("utf-8", "replace")) if lista else []
     api = _win()
     if not api:
         return []
@@ -86,6 +174,11 @@ def archivos():
 
 def imagen_png():
     """La imagen del portapapeles convertida a PNG (bytes), o None si no hay imagen."""
+    if sys.platform != "win32":
+        if "image/png" not in _tipos_linux():
+            return None
+        datos = _leer_linux("image/png")
+        return datos if datos and tamano_png(datos) else None
     datos = _leer(CF_DIBV5) or _leer(CF_DIB)
     if not datos:
         return None

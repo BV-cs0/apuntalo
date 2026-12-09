@@ -1,3 +1,3 @@
-"""Apúntalo: apuntes de clase para Windows, con modo automático, IA opcional y exportación a PDF y Word."""
+"""Apúntalo: apuntes de clase para Windows y Linux, con modo automático, IA opcional y exportación a PDF y Word."""
 
-__version__ = "1.5.2"
+__version__ = "1.6.0"

@@ -7,6 +7,7 @@ from datetime import datetime
 from tkinter import messagebox, simpledialog, ttk
 
 from . import datos
+from .estilo import LETRA
 
 
 def elegir_modelo_gemini(modelos):
@@ -55,7 +56,7 @@ class IAMixin:
         marco = ttk.Frame(v, padding=12)
         marco.pack()
         ttk.Label(marco, text="¿Con qué IA quieres ordenar este apunte?",
-                  font=("Segoe UI", 10, "bold")).pack(anchor="w")
+                  font=(LETRA, 10, "bold")).pack(anchor="w")
         prov = tk.StringVar(value=self.cfg.get("ia_proveedor", "chatgpt"))
         opciones = [
             ("chatgpt", "ChatGPT (gratis, copiar y pegar)",

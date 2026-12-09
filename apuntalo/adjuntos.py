@@ -9,6 +9,9 @@ from tkinter import filedialog, messagebox
 
 from . import datos, portapapeles
 
+MAX_PEGADOS = 50                       # archivos como mucho en un solo Ctrl+V
+MAX_TAMANO_PEGADO = 500 * 1024 * 1024   # bytes por archivo pegado
+
 
 class AdjuntosMixin:
     """Métodos de App: archivos adjuntos, pegar con Ctrl+V e imágenes dentro del texto."""
@@ -57,11 +60,21 @@ class AdjuntosMixin:
             return f"{m.group(1)}<{rel}>{m.group(3)}"
         return self.RE_ENLACE.sub(cambiar, texto)
 
+    def _portapapeles_propio(self):
+        """En Linux, si lo copiado viene de la propia app, es texto. Además hay que saberlo antes de
+        preguntar a xclip/wl-paste: le pedirían el contenido a esta app, ocupada esperándolos."""
+        if self.tk.call("tk", "windowingsystem") != "x11":
+            return False
+        try:
+            return bool(self.selection_own_get(selection="CLIPBOARD"))
+        except (tk.TclError, KeyError):
+            return False
+
     def pegar(self, _e=None):
         """Ctrl+V: si hay una imagen o archivos copiados, se guardan como adjuntos; si no, pega texto."""
         if self.actual is None or str(self.texto.cget("state")) == "disabled":
             return None
-        if portapapeles.hay_texto():
+        if self._portapapeles_propio() or portapapeles.hay_texto():
             return None  # pegado normal de texto
         png = portapapeles.imagen_png()
         if png:
@@ -72,11 +85,16 @@ class AdjuntosMixin:
             return "break"
         rutas = [Path(r) for r in portapapeles.archivos() if Path(r).is_file()]
         if rutas:
-            for origen in rutas:
+            validas = [r for r in rutas[:MAX_PEGADOS] if r.stat().st_size <= MAX_TAMANO_PEGADO]
+            for origen in validas:
                 destino = self._ruta_adjunto(origen.name)
                 shutil.copy2(origen, destino)
                 self._insertar_adjunto(destino)
-            self.estado.configure(text=f"📎 {len(rutas)} archivo(s) pegado(s) como adjuntos")
+            aviso = f"📎 {len(validas)} archivo(s) pegado(s) como adjuntos"
+            if len(validas) < len(rutas):
+                aviso += (f"  ·  {len(rutas) - len(validas)} no (más de {MAX_PEGADOS} archivos "
+                          f"o de {MAX_TAMANO_PEGADO // 1024 // 1024} MB)")
+            self.estado.configure(text=aviso)
             return "break"
         return None
 

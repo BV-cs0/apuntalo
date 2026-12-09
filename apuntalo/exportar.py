@@ -6,6 +6,7 @@ import re
 import shutil
 import struct
 import subprocess
+import sys
 import tempfile
 import zipfile
 from pathlib import Path
@@ -202,7 +203,8 @@ def buscar_edge():
         p = Path(base) / "Microsoft/Edge/Application/msedge.exe"
         if p.exists():
             return p
-    for nombre in ("msedge", "chrome"):
+    for nombre in ("msedge", "chrome", "microsoft-edge", "google-chrome", "google-chrome-stable",
+                   "chromium", "chromium-browser"):
         if r := shutil.which(nombre):
             return Path(r)
     return None
@@ -211,11 +213,14 @@ def buscar_edge():
 def a_pdf(notas, destino, titulo_doc):
     edge = buscar_edge()
     if not edge:
-        raise RuntimeError("No encuentro Microsoft Edge para crear el PDF. Exporta a Word y guárdalo como PDF desde allí.")
-    with tempfile.TemporaryDirectory() as tmp:
+        raise RuntimeError("No encuentro Microsoft Edge, Chrome ni Chromium para crear el PDF. "
+                           "Exporta a Word y guárdalo como PDF desde allí.")
+    destino = Path(destino).resolve()
+    # Chromium instalado como snap (el de Ubuntu) no ve /tmp: para él, la página temporal va junto al PDF.
+    junto_al_pdf = sys.platform != "win32" and "/snap/" in str(edge)
+    with tempfile.TemporaryDirectory(dir=destino.parent if junto_al_pdf else None) as tmp:
         pagina = Path(tmp) / "apuntes.html"
         pagina.write_text(a_html(notas, titulo_doc), encoding="utf-8")
-        destino = Path(destino).resolve()
         if destino.exists():
             destino.unlink()
         subprocess.run([str(edge), "--headless", "--disable-gpu", "--no-pdf-header-footer",
@@ -224,7 +229,7 @@ def a_pdf(notas, destino, titulo_doc):
                        timeout=90, capture_output=True,
                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     if not destino.exists():
-        raise RuntimeError("Edge no pudo generar el PDF.")
+        raise RuntimeError("El navegador no pudo generar el PDF.")
     return destino
 
 

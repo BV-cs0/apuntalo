@@ -1,5 +1,6 @@
 """Editor: letra, tema, resaltado, corrector y teclas que dan formato al escribir."""
 import re
+import sys
 import tkinter as tk
 import tkinter.font as tkfont
 from tkinter import messagebox, simpledialog, ttk
@@ -320,9 +321,11 @@ class EscrituraMixin:
             return
         corr = self._corrector()
         if not corr:
-            messagebox.showinfo("Ortografía", "Falta el diccionario de español en este equipo.\n\n"
-                                "En Windows: Configuración → Hora e idioma → Idioma → añade Español.\n"
-                                "O instala el de respaldo: py -3 -m pip install pyspellchecker", parent=self)
+            ayuda = ("En Windows: Configuración → Hora e idioma → Idioma → añade Español.\n"
+                     "O instala el de respaldo: py -3 -m pip install pyspellchecker" if sys.platform == "win32"
+                     else "Instálalo con: python3 -m pip install pyspellchecker")
+            messagebox.showinfo("Ortografía", "Falta el diccionario de español en este equipo.\n\n" + ayuda,
+                                parent=self)
             return
         faltas = self._faltas()
         if not faltas:
@@ -364,6 +367,8 @@ class EscrituraMixin:
             lienzo.configure(yscrollcommand=barra.set)
             barra.pack(side="right", fill="y")
             v.bind("<MouseWheel>", lambda e: lienzo.yview_scroll(-e.delta // 120, "units"))
+            v.bind("<Button-4>", lambda e: lienzo.yview_scroll(-1, "units"))    # X11 (Linux)
+            v.bind("<Button-5>", lambda e: lienzo.yview_scroll(1, "units"))
         lienzo.pack(side="top", fill="both", expand=True)
 
         def corregir():

@@ -67,6 +67,8 @@ class ExportacionMixin:
         v.bind("<Shift-MouseWheel>", lambda e: lienzo.xview_scroll(-e.delta // 120, "units"))
         v.bind("<Button-4>", lambda e: lienzo.yview_scroll(-1, "units"))
         v.bind("<Button-5>", lambda e: lienzo.yview_scroll(1, "units"))
+        v.bind("<Shift-Button-4>", lambda e: lienzo.xview_scroll(-1, "units"))
+        v.bind("<Shift-Button-5>", lambda e: lienzo.xview_scroll(1, "units"))
 
         ancho_col, alto_fila = 220, 46
         cajas, ancho, alto = mapa.disponer(raices, ancho_col, alto_fila)
@@ -153,7 +155,7 @@ class ExportacionMixin:
             v.attributes("-topmost", True)
         m = ttk.Frame(v, padding=14)
         m.pack(fill="both", expand=True)
-        negrita = ("Segoe UI", 10, "bold")
+        negrita = (LETRA, 10, "bold")
 
         que = tk.StringVar(value=opciones[0][0])
         guardado = self.cfg.get("exportar_formato", "pdf")

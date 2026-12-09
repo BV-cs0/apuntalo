@@ -5,16 +5,32 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   pruebas:
-    runs-on: windows-latest
+    runs-on: ${{ matrix.sistema }}
     strategy:
+      fail-fast: false
       matrix:
+        sistema: [windows-latest, ubuntu-latest]
         python: ["3.10", "3.12", "3.13"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
-      - name: Pasar las pruebas
+      - name: Pasar las pruebas (Windows)
+        if: runner.os == 'Windows'
         run: python -m unittest -v
+      # En Linux: Pillow para probar las capturas y una pantalla virtual (Xvfb) para la ventana de tkinter.
+      - name: Preparar Linux
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb
+          python -m pip install Pillow
+      - name: Pasar las pruebas (Linux)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a python -m unittest -v

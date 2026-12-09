@@ -24,8 +24,36 @@ def carpeta_windows(csidl, nombre):
     return ruta if ruta.is_dir() else Path.home()
 
 
+def leer_user_dirs(texto, clave, casa):
+    """Ruta de XDG_<clave>_DIR en el contenido de user-dirs.dirs, o None.
+    Las líneas son como: XDG_DOCUMENTS_DIR="$HOME/Documentos"."""
+    for linea in texto.splitlines():
+        nombre, igual, valor = linea.strip().partition("=")
+        if igual and nombre == f"XDG_{clave}_DIR":
+            valor = valor.strip().strip('"')
+            if valor.startswith("$HOME"):
+                return Path(str(casa) + valor[len("$HOME"):])
+            return Path(valor) if valor.startswith("/") else None
+    return None
+
+
+def carpeta_xdg(clave, nombre):
+    """Una carpeta del usuario en Linux (Documentos, Escritorio...) según xdg-user-dirs, con su nombre traducido."""
+    config = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "user-dirs.dirs"
+    try:
+        ruta = leer_user_dirs(config.read_text(encoding="utf-8"), clave, Path.home())
+    except (OSError, UnicodeDecodeError):
+        ruta = None
+    if ruta and ruta.is_dir():
+        return ruta
+    ruta = Path.home() / nombre
+    return ruta if ruta.is_dir() else Path.home()
+
+
 def carpeta_documentos():
     """La carpeta Documentos real del usuario."""
+    if sys.platform.startswith("linux"):
+        return carpeta_xdg("DOCUMENTS", "Documents")
     return carpeta_windows(5, "Documents")   # CSIDL_PERSONAL
 
 
