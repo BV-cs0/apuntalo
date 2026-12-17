@@ -1,0 +1,5 @@
+# La app funciona solo con la biblioteca estándar de Python 3.10+.
+# Opcional: resumen con Claude
+anthropic
+# Opcional: corrector en inglés si Windows no trae ese diccionario (y siempre en Linux)
+pyspellchecker
